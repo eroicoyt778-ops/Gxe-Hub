@@ -22,6 +22,8 @@
 local Players          = game:GetService("Players")
 local TweenService     = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local RunService       = game:GetService("RunService")
+local StatsService     = game:GetService("Stats")
 
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then
@@ -815,6 +817,7 @@ local Window = {}
 Window.__index = Window
 
 function Window:Notify(opts)
+	if self.NotificationsEnabled == false then return end
 	opts = opts or {}
 	local dur = opts.Duration or 3.2
 	local badgeTxt = (opts.Type == "Success" and "OK") or (opts.Type == "Warning" and "!") or (opts.Type == "Error" and "X") or "i"
@@ -883,12 +886,22 @@ function Window:Minimize()
 	self._animating = false
 end
 
+function Window:SetScale(scaleVal)
+	self._baseScale = math.clamp(scaleVal, 0.55, 1.25)
+	if not self._minimized then
+		UI.Tween(self._winScale, TW.Smooth, { Scale = self._baseScale })
+	end
+end
+
+function Window:SetOpacity(transparency)
+	self.MainFrame.BackgroundTransparency = math.clamp(transparency, 0, 0.35)
+end
+
 function Window:Restore()
 	if self._animating or not self._minimized then return end
 	self._animating, self._minimized = true, false
 	UI.Tween(self._dockScale, TW.Close, { Scale = 0.01 }).Completed:Wait()
 	self._dock.Visible, self.MainFrame.Visible = false, true
-	self._baseScale = UI.ComputeResponsiveScale()
 	self._winScale.Scale = self._baseScale * 0.88
 	UI.Tween(self._winScale, TW.Spring, { Scale = self._baseScale }).Completed:Wait()
 	self._animating = false
@@ -1165,7 +1178,7 @@ function GxeUI.CreateWindow(opts)
 	UI.New("UIListLayout", { VerticalAlignment = Enum.VerticalAlignment.Bottom, HorizontalAlignment = Enum.HorizontalAlignment.Right, SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 8) }, toastBox)
 
 	local self = setmetatable({
-		ScreenGui = screenGui, MainFrame = main, Cleanup = cleanup,
+		ScreenGui = screenGui, MainFrame = main, Cleanup = cleanup, NotificationsEnabled = true,
 		_title = title, _winScale = winScale, _baseScale = baseScale,
 		_dock = dock, _dockScale = dockScale, _searchBox = searchBox,
 		_backdrop = backdrop, _modal = modal, _modalScale = modalScale, _modalMsg = modalMsg,
@@ -1199,7 +1212,168 @@ function GxeUI.CreateWindow(opts)
 end
 
 -- ============================================================================
--- 6. ZONA DE TRABAJO (Construye aquí tu proyecto con Gxe Hub v4.0)
+-- 6. ZONA DE TRABAJO — GXE HUB COMPANION SUITE (Datos en vivo, Timers y Atlas)
+-- ============================================================================
+-- Todas las utilidades de esta sección son 100% de lectura/información visual,
+-- temporizadores locales, brújula informativa y rendimiento (sin tocar remotes).
+
+-- Helpers seguros de lectura de datos y formato
+local function formatNum(n)
+	n = tonumber(n)
+	if not n then return "0" end
+	local abs = math.abs(n)
+	if abs < 1000 then return tostring(math.floor(n)) end
+	local suf = { "", "K", "M", "B", "T" }
+	local idx = math.min(math.floor(math.log10(abs) / 3) + 1, #suf)
+	return string.format("%.1f%s", n / (10 ^ ((idx - 1) * 3)), suf[idx])
+end
+
+local function formatHMS(sec)
+	sec = math.max(0, math.floor(sec))
+	local h = math.floor(sec / 3600)
+	local m = math.floor((sec % 3600) / 60)
+	local s = sec % 60
+	if h > 0 then
+		return string.format("%02d:%02d:%02d", h, m, s)
+	end
+	return string.format("%02d:%02d", m, s)
+end
+
+local function readChildVal(parent, name, fallback)
+	if not parent then return fallback end
+	local ok, val = pcall(function()
+		local c = parent:FindFirstChild(name)
+		return c and c.Value
+	end)
+	if ok and val ~= nil and val ~= "" then return val end
+	return fallback
+end
+
+local function readAttr(obj, name, fallback)
+	if not obj then return fallback end
+	local ok, val = pcall(function() return obj:GetAttribute(name) end)
+	if ok and val ~= nil and val ~= "" then return val end
+	return fallback
+end
+
+local function getPlayerPos(plr)
+	local ok, pos = pcall(function()
+		local ch = plr and plr.Character
+		local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+		return hrp and hrp.Position
+	end)
+	return ok and pos or nil
+end
+
+local function getCompassText(fromPos, toPos)
+	if not fromPos or not toPos then return "Posición no disponible" end
+	local dx, dz = toPos.X - fromPos.X, toPos.Z - fromPos.Z
+	local dist = math.floor((toPos - fromPos).Magnitude)
+	local deg = (math.deg(math.atan2(dx, -dz)) + 360) % 360
+	local dirs = { "N", "NE", "E", "SE", "S", "SO", "O", "NO" }
+	local dir = dirs[(math.floor((deg + 22.5) / 45) % 8) + 1]
+	return string.format("%d studs  |  Dirección: %s", dist, dir)
+end
+
+-- Datos de referencia del mapa Sea 1 (extraídos de _WorldOrigin.Locations y NPCs)
+local SEA1_ISLANDS = {
+	{ Name = "Pirate Starter",   Pos = Vector3.new(1014.5, 15.8, 1462.9) },
+	{ Name = "Marine Starter",   Pos = Vector3.new(-2921.1, -10.8, 2111.8) },
+	{ Name = "Jungle",           Pos = Vector3.new(-1516.1, -3.8, -130.3) },
+	{ Name = "Pirate Village",   Pos = Vector3.new(-1133.2, -3.8, 4199.1) },
+	{ Name = "Middle Town",      Pos = Vector3.new(-826.5, -3.8, 1613.3) },
+	{ Name = "Desert",           Pos = Vector3.new(1066.8, -13.8, 4430.1) },
+	{ Name = "Frozen Village",   Pos = Vector3.new(1276.8, -13.8, -1472.9) },
+	{ Name = "Marine Fortress",  Pos = Vector3.new(-4935.2, -13.8, 4318.1) },
+	{ Name = "Skylands (Bajo)",  Pos = Vector3.new(-5024.2, 794.4, -639.7) },
+	{ Name = "Skylands (Medio)", Pos = Vector3.new(-4248.4, 1102.2, -369.5) },
+	{ Name = "Skylands (Alto)",  Pos = Vector3.new(-6774.6, 5719.2, 1237.1) },
+	{ Name = "Prison",           Pos = Vector3.new(5277.8, -13.8, 743.1) },
+	{ Name = "Colosseum",        Pos = Vector3.new(-1666.2, -13.8, -3241.9) },
+	{ Name = "Magma Village",    Pos = Vector3.new(-5528.2, -13.8, 8691.1) },
+	{ Name = "Whirlpool",        Pos = Vector3.new(4078.9, -13.8, -1814.9) },
+	{ Name = "Underwater City",  Pos = Vector3.new(61379.8, -13.8, 1221.8) },
+	{ Name = "Fountain City",    Pos = Vector3.new(5657.1, -13.8, 4418.7) },
+	{ Name = "Sewers",           Pos = Vector3.new(-196.8, -545.6, 106.8) },
+}
+
+local SEA1_NPCS = {
+	{ Name = "Blox Fruit Gacha (Zioles)", Zone = "Jungle",          Cat = "Gacha",   Pos = Vector3.new(-1476.7, 69.6, 41.0) },
+	{ Name = "Blox Fruit Dealer",         Zone = "Marine Starter",  Cat = "Tienda",  Pos = Vector3.new(-2515.2, 1.6, 2084.0) },
+	{ Name = "Ability Teacher",           Zone = "Frozen Village",  Cat = "Maestro", Pos = Vector3.new(1445.5, 19.9, -1404.3) },
+	{ Name = "Dark Step Teacher",         Zone = "Pirate Village",  Cat = "Maestro", Pos = Vector3.new(-990.7, 23.6, 4025.7) },
+	{ Name = "Water Kung-fu Teacher",     Zone = "Underwater City", Cat = "Maestro", Pos = Vector3.new(61715.2, 48.5, 871.9) },
+	{ Name = "Instinct Teacher",          Zone = "Skylands (Alto)", Cat = "Maestro", Pos = Vector3.new(-7374.4, 5788.7, 383.2) },
+	{ Name = "Blacksmith",                Zone = "Pirate Village",  Cat = "Mejora",  Pos = Vector3.new(-1049.4, 23.6, 4007.7) },
+	{ Name = "Aura Editor",               Zone = "Middle Town",     Cat = "Visual",  Pos = Vector3.new(-1043.4, 6.5, 1792.2) },
+	{ Name = "Remove Blox Fruit",         Zone = "Prison",          Cat = "Util",    Pos = Vector3.new(5262.8, 343.7, 766.7) },
+	{ Name = "Master Sword Dealer",       Zone = "Skylands",        Cat = "Tienda",  Pos = Vector3.new(-4913.7, 923.7, -804.5) },
+	{ Name = "Advanced Weapon Dealer",    Zone = "Marine Fortress", Cat = "Tienda",  Pos = Vector3.new(-4687.0, 2.2, 4070.4) },
+	{ Name = "Weapon Dealer",             Zone = "Middle Town",     Cat = "Tienda",  Pos = Vector3.new(-628.8, 1.3, 1512.5) },
+	{ Name = "Sword Dealer",              Zone = "Marine Starter",  Cat = "Tienda",  Pos = Vector3.new(-2511.4, 1.6, 2046.0) },
+	{ Name = "Bandit Quest Giver",        Zone = "Pirate Starter",  Cat = "Misión",  Pos = Vector3.new(1051.8, 11.0, 1557.7) },
+	{ Name = "Adventurer (Jungle)",       Zone = "Jungle",          Cat = "Misión",  Pos = Vector3.new(-1679.8, 46.4, 175.6) },
+	{ Name = "Pirate Adventurer",         Zone = "Pirate Village",  Cat = "Misión",  Pos = Vector3.new(-1151.6, 13.6, 3863.1) },
+	{ Name = "Desert Adventurer",         Zone = "Desert",          Cat = "Misión",  Pos = Vector3.new(922.3, 2.2, 4202.4) },
+	{ Name = "Colosseum Quest Giver",     Zone = "Colosseum",       Cat = "Misión",  Pos = Vector3.new(-1342.3, 8.8, -2928.6) },
+	{ Name = "Sky Adventurer",            Zone = "Skylands",        Cat = "Misión",  Pos = Vector3.new(-5406.3, 407.1, -694.0) },
+	{ Name = "Sky Quest Giver 2",         Zone = "Skylands (Alto)", Cat = "Misión",  Pos = Vector3.new(-7033.1, 5588.2, 1353.1) },
+	{ Name = "Jail Keeper / Head Jailer", Zone = "Prison",          Cat = "Misión",  Pos = Vector3.new(5320.7, 15.9, 856.3) },
+	{ Name = "The Mayor",                 Zone = "Magma Village",   Cat = "Misión",  Pos = Vector3.new(-5308.9, 14.8, 8482.7) },
+	{ Name = "Freezeburg Quest Giver",    Zone = "Fountain City",   Cat = "Misión",  Pos = Vector3.new(5263.5, 72.6, 4087.6) },
+	{ Name = "Experienced Captain",       Zone = "Middle Town",     Cat = "Sea 2",   Pos = Vector3.new(-1130.2, 5.4, 1716.7) },
+	{ Name = "Military Detective",        Zone = "Prison",          Cat = "Sea 2",   Pos = Vector3.new(4875.6, 6.9, 715.2) },
+	{ Name = "Rich Man (Saber Quest)",    Zone = "Pirate Village",  Cat = "Puzzle",  Pos = Vector3.new(-939.3, 23.6, 4114.8) },
+	{ Name = "Fisherman",                 Zone = "Frozen Village",  Cat = "Pesca",   Pos = Vector3.new(1065.1, 3.1, -1083.5) },
+	{ Name = "Angler",                    Zone = "Skylands",        Cat = "Pesca",   Pos = Vector3.new(-4628.0, 0.4, -565.0) },
+}
+
+local SEA1_BOSSES = {
+	{ Name = "The Gorilla King (Lv 25)",  Zone = "Jungle",          Pos = Vector3.new(-1516.1, -3.8, -130.3) },
+	{ Name = "Bobby / Pirate (Lv 55)",    Zone = "Pirate Village",  Pos = Vector3.new(-1133.2, -3.8, 4199.1) },
+	{ Name = "The Saw (Lv 100)",          Zone = "Middle Town",     Pos = Vector3.new(-773.4, 13.2, 1604.9) },
+	{ Name = "Yeti (Lv 110)",             Zone = "Frozen Village",  Pos = Vector3.new(1276.8, -13.8, -1472.9) },
+	{ Name = "Mob Leader (Lv 120)",       Zone = "Pirate Village",  Pos = Vector3.new(-2850.0, 7.0, 5350.0) },
+	{ Name = "Vice Admiral (Lv 130)",     Zone = "Marine Fortress", Pos = Vector3.new(-4935.2, -13.8, 4318.1) },
+	{ Name = "Saber Expert (Lv 200)",     Zone = "Jungle",          Pos = Vector3.new(-1400.0, 30.0, 20.0) },
+	{ Name = "Warden / Swan (Lv 220+)",   Zone = "Prison",          Pos = Vector3.new(5277.8, -13.8, 743.1) },
+	{ Name = "Magma Admiral (Lv 350)",    Zone = "Magma Village",   Pos = Vector3.new(-5528.2, -13.8, 8691.1) },
+	{ Name = "Fishman Lord (Lv 425)",     Zone = "Underwater City", Pos = Vector3.new(61379.8, -13.8, 1221.8) },
+	{ Name = "Wysper (Lv 500)",           Zone = "Skylands",        Pos = Vector3.new(-5024.2, 794.4, -639.7) },
+	{ Name = "Thunder God (Lv 575)",      Zone = "Skylands (Alto)", Pos = Vector3.new(-6774.6, 5719.2, 1237.1) },
+	{ Name = "Cyborg (Lv 675)",           Zone = "Fountain City",   Pos = Vector3.new(5657.1, -13.8, 4418.7) },
+	{ Name = "Greybeard (Raid Boss)",     Zone = "Marine Fortress", Pos = Vector3.new(-4953.1, 18.9, 4159.8) },
+}
+
+-- Guía automática de nivel para Sea 1 (Lv 1 a 700)
+local SEA1_PROGRESSION = {
+	{ Min = 1,   Max = 14,  Island = "Pirate / Marine Starter", Enemy = "Bandits / Trainees" },
+	{ Min = 15,  Max = 29,  Island = "Jungle",                  Enemy = "Monkeys / Gorillas / Gorilla King" },
+	{ Min = 30,  Max = 59,  Island = "Pirate Village",          Enemy = "Pirates / Brutes / Bobby" },
+	{ Min = 60,  Max = 89,  Island = "Desert",                  Enemy = "Desert Bandits / Officers" },
+	{ Min = 90,  Max = 119, Island = "Frozen Village",          Enemy = "Snow Bandits / Snowmen / Yeti" },
+	{ Min = 120, Max = 149, Island = "Marine Fortress",         Enemy = "Chief Petty Officers / Vice Admiral" },
+	{ Min = 150, Max = 189, Island = "Skylands (Bajo)",         Enemy = "Sky Bandits / Dark Masters" },
+	{ Min = 190, Max = 249, Island = "Prison",                  Enemy = "Prisoners / Warden / Chief Warden / Swan" },
+	{ Min = 250, Max = 299, Island = "Colosseum",               Enemy = "Toga Warriors / Gladiators" },
+	{ Min = 300, Max = 374, Island = "Magma Village",           Enemy = "Military Soldiers / Spies / Magma Admiral" },
+	{ Min = 375, Max = 449, Island = "Underwater City",         Enemy = "Fishman Warriors / Commandos / Fishman Lord" },
+	{ Min = 450, Max = 524, Island = "Skylands (Upper)",        Enemy = "God's Guards / Shandas / Wysper" },
+	{ Min = 525, Max = 624, Island = "Skylands (Alto)",         Enemy = "Royal Squad / Royal Soldiers / Thunder God" },
+	{ Min = 625, Max = 699, Island = "Fountain City",           Enemy = "Galley Pirates / Captains / Cyborg" },
+	{ Min = 700, Max = 99999, Island = "Listo para Sea 2",      Enemy = "Habla con Military Detective en Prison" },
+}
+
+local function getProgressionForLevel(lv)
+	lv = tonumber(lv) or 1
+	for _, g in ipairs(SEA1_PROGRESSION) do
+		if lv >= g.Min and lv <= g.Max then return g end
+	end
+	return SEA1_PROGRESSION[1]
+end
+
+-- ============================================================================
+-- CREACIÓN DE LA VENTANA Y PESTAÑAS
 -- ============================================================================
 local hub = GxeUI.CreateWindow({
 	Title        = "Gxe Hub",
@@ -1208,119 +1382,579 @@ local hub = GxeUI.CreateWindow({
 	CloseMessage = "¿Seguro que quieres cerrar Gxe Hub?",
 })
 
-hub:AddSidebarSection("Navegación")
-local tabInicio    = hub:AddTab("Inicio",    { Subtitle = "Resumen y acciones rápidas" })
-local tabControles = hub:AddTab("Controles", { Subtitle = "Elementos interactivos minimalistas" })
-local tabPronto    = hub:AddTab("Módulos",   { Locked = true })
+hub:AddSidebarSection("Principal")
+local tabInicio  = hub:AddTab("Inicio",  { Subtitle = "Resumen de tu perfil y guía por nivel" })
+local tabStats   = hub:AddTab("Stats",   { Subtitle = "Atributos, armas, maestría y pesca" })
+local tabTimers  = hub:AddTab("Timers",  { Subtitle = "Contadores y notificaciones automáticas" })
+
+hub:AddSidebarSection("Exploración")
+local tabAtlas   = hub:AddTab("Atlas",   { Subtitle = "Distancias, brújula, NPCs y bosses (Sea 1)" })
+local tabSala    = hub:AddTab("Sala",    { Subtitle = "Jugadores activos, equipos y top de sala" })
 
 hub:AddSidebarSection("Sistema")
-local tabCreditos  = hub:AddTab("Créditos",  { Subtitle = "Información de Gxe Hub" })
+local tabSistema = hub:AddTab("Sistema", { Subtitle = "FPS, Ping, escala del HUD y créditos" })
 
--- --- INICIO ---
+-- ----------------------------------------------------------------------------
+-- PESTAÑA 1: INICIO
+-- ----------------------------------------------------------------------------
 local summary = tabInicio:AddSummary({
 	Title    = LocalPlayer.DisplayName,
 	Subtitle = "@" .. LocalPlayer.Name,
 	Stats = {
-		{ Label = "PERFIL",  Value = LocalPlayer.Name },
-		{ Label = "ID",      Value = tostring(LocalPlayer.UserId) },
-		{ Label = "ESTADO",  Value = "LISTO" },
+		{ Label = "NIVEL", Value = "---" },
+		{ Label = "BELI",  Value = "---" },
+		{ Label = "ZONA",  Value = "---" },
 	},
 })
 
-tabInicio:AddSectionTitle("Acciones")
+tabInicio:AddSectionTitle("Resumen de Cuenta")
+local lblRecursos = tabInicio:AddLabel("Bounty: ---  |  Fragments: ---  |  Puntos: ---")
+local lblPerfil   = tabInicio:AddLabel("Raza: ---  |  Fruta: Ninguna  |  Equipo: ---")
+local lblSpawn    = tabInicio:AddLabel("Spawn: ---  |  Último: ---")
+
+tabInicio:AddSectionTitle("Recomendación por tu Nivel (Sea 1)")
+local lblGuiaIsla = tabInicio:AddLabel("Isla sugerida: ---")
+local lblGuiaMob  = tabInicio:AddLabel("Enemigos / Meta: ---")
+
+tabInicio:AddSectionTitle("Acciones Rápidas")
+tabInicio:AddButton({
+	Title = "Copiar Resumen del Perfil",
+	Description = "Copia tu nivel, Beli, Bounty y zona al portapapeles",
+	Badge = "COPY",
+	Callback = function()
+		local data = hasRealPlayer and LocalPlayer:FindFirstChild("Data") or nil
+		local ls = hasRealPlayer and LocalPlayer:FindFirstChild("leaderstats") or nil
+		local txt = string.format(
+			"[Gxe Hub] %s (@%s) | Lv: %s | Beli: %s | Bounty: %s | Zona: %s",
+			LocalPlayer.DisplayName, LocalPlayer.Name,
+			tostring(readChildVal(data, "Level", 1)),
+			formatNum(readChildVal(data, "Beli", 0)),
+			formatNum(readChildVal(ls, "Bounty/Honor", 0)),
+			tostring(readAttr(LocalPlayer, "CurrentLocation", "Desconocida"))
+		)
+		if type(setclipboard) == "function" then
+			pcall(setclipboard, txt)
+			hub:Notify({ Title = "Copiado", Message = "Resumen copiado al portapapeles.", Type = "Success", Duration = 2.5 })
+		else
+			print(txt)
+			hub:Notify({ Title = "Resumen", Message = "Impreso en consola (F9).", Type = "Info", Duration = 2.5 })
+		end
+	end,
+})
 
 tabInicio:AddButton({
 	Title = "Probar Notificación",
-	Description = "Muestra una alerta flotante limpia en la esquina inferior",
+	Description = "Verifica que los avisos flotantes estén activos",
 	Badge = "TEST",
 	Callback = function()
-		summary:SetStat(3, "ACTIVO")
-		hub:Notify({ Title = "Gxe Hub", Message = "Diseño limpio y fluido funcionando.", Type = "Success", Duration = 3 })
+		hub:Notify({ Title = "Gxe Hub", Message = "Notificaciones funcionando correctamente.", Type = "Success", Duration = 2.8 })
 	end,
 })
 
-local ejemploOn = false
-tabInicio:AddToggle({
-	Title = "Interruptor de Ejemplo",
-	Description = "Control plano sin cajas innecesarias",
+-- ----------------------------------------------------------------------------
+-- PESTAÑA 2: STATS Y MAESTRÍA
+-- ----------------------------------------------------------------------------
+tabStats:AddSectionTitle("Atributos en Vivo")
+local lblMelee   = tabStats:AddLabel("Melee: ---")
+local lblDefense = tabStats:AddLabel("Defense: ---")
+local lblSword   = tabStats:AddLabel("Sword: ---")
+local lblGun     = tabStats:AddLabel("Gun: ---")
+local lblFruit   = tabStats:AddLabel("Demon Fruit: ---")
+local lblExtras  = tabStats:AddLabel("Puntos libres: ---  |  Refunds: ---  |  Race Rerolls: ---")
+
+tabStats:AddSectionTitle("Armas y Estilos (Maestría)")
+local lblWeaponInfo = tabStats:AddLabel("Selecciona o actualiza para ver maestría de tu mochila.")
+
+local function getBackpackTools()
+	local list = {}
+	if not hasRealPlayer then return list end
+	local function scan(container)
+		if not container then return end
+		for _, tool in ipairs(container:GetChildren()) do
+			if tool:IsA("Tool") and not readAttr(tool, "ConsoleTool", false) then
+				local wType = readAttr(tool, "WeaponType", "")
+				local lv = readChildVal(tool, "Level", readAttr(tool, "Level", nil))
+				local exp = readChildVal(tool, "Exp", readAttr(tool, "Exp", 0))
+				local tag = (wType ~= "" and ("[" .. tostring(wType) .. "] ") or "") .. tool.Name
+				table.insert(list, {
+					Label = tag,
+					Value = { name = tool.Name, wType = wType ~= "" and wType or "Item", lv = lv or 0, exp = exp or 0 },
+				})
+			end
+		end
+	end
+	pcall(function()
+		scan(LocalPlayer.Character)
+		scan(LocalPlayer:FindFirstChild("Backpack"))
+	end)
+	return list
+end
+
+tabStats:AddDropdown({
+	Title = "Inspeccionar Arma / Estilo",
+	GetOptions = getBackpackTools,
+	Callback = function(info)
+		lblWeaponInfo:SetText(string.format("%s (%s)  |  Maestría Lv %s  |  Exp: %s", info.name, info.wType, tostring(info.lv), formatNum(info.exp)))
+	end,
+})
+
+tabStats:AddSectionTitle("Pesca y Eventos del Mar")
+local lblSeaEvents = tabStats:AddLabel("Sea Events completados: ---")
+local lblFishing   = tabStats:AddLabel("Días pescados: ---  |  Capturados: ---  |  Cofres: ---")
+
+-- ----------------------------------------------------------------------------
+-- PESTAÑA 3: TIMERS Y ALERTAS AUTOMÁTICAS
+-- ----------------------------------------------------------------------------
+tabTimers:AddSectionTitle("Blox Fruit Gacha (2 Horas)")
+local lblGachaCost = tabTimers:AddLabel("Costo estimado: calculando...")
+local lblGachaTime = tabTimers:AddLabel("Estado Gacha: Listo para iniciar")
+
+local gachaEndTime = nil
+local gachaWarned5m = false
+
+tabTimers:AddButton({
+	Title = "Iniciar / Reiniciar Timer Gacha (2h)",
+	Description = "Te avisará 5 min antes y exactamente cuando se cumplan las 2 horas",
+	Badge = "2H",
+	Callback = function()
+		gachaEndTime = os.time() + 7200
+		gachaWarned5m = false
+		hub:Notify({ Title = "Timer Gacha", Message = "Cuenta atrás de 2 horas iniciada.", Type = "Success", Duration = 2.8 })
+	end,
+})
+
+tabTimers:AddButton({
+	Title = "Detener Timer Gacha",
+	Description = "Cancela la cuenta atrás actual del Gacha",
+	Callback = function()
+		gachaEndTime = nil
+		lblGachaTime:SetText("Estado Gacha: Detenido")
+	end,
+})
+
+tabTimers:AddSectionTitle("Stock del Blox Fruit Dealer (4 Horas)")
+local lblStockTime = tabTimers:AddLabel("Próxima rotación de Stock: ---")
+local stockAlertOn = true
+local lastStockWarnCycle = -1
+local lastStockDoneCycle = -1
+
+tabTimers:AddToggle({
+	Title = "Notificar Rotación de Stock",
+	Description = "Avisa 5 minutos antes y al rotar el Blox Fruit Dealer",
+	Default = true,
+	Callback = function(v) stockAlertOn = v end,
+})
+
+tabTimers:AddSectionTitle("Recordatorio de Exploración (Reloj de Sesión)")
+local lblSessionCycle = tabTimers:AddLabel("Siguiente recordatorio: 60:00")
+local cycleMinutes = 60
+local cycleStart = os.time()
+local cycleAlertOn = false
+
+tabTimers:AddSegmented({
+	Title = "Intervalo del Recordatorio",
+	Options = { "60 min", "45 min" },
+	Default = 1,
+	Callback = function(_, idx)
+		cycleMinutes = (idx == 2) and 45 or 60
+		cycleStart = os.time()
+		hub:Notify({ Title = "Recordatorio", Message = "Intervalo ajustado a " .. cycleMinutes .. " min.", Type = "Info", Duration = 2.2 })
+	end,
+})
+
+tabTimers:AddToggle({
+	Title = "Activar Recordatorio Periódico",
+	Description = "Aviso visual cada 60 o 45 min para revisar islas (reloj local)",
 	Default = false,
-	Callback = function(activado)
-		ejemploOn = activado
-		summary:SetStat(3, activado and "ON" or "OFF")
-		hub:Notify({
-			Title = "Interruptor",
-			Message = activado and "Activado correctamente." or "Desactivado.",
-			Type = activado and "Success" or "Info",
-			Duration = 2.2,
-		})
-		if activado then
-			task.spawn(function()
-				while ejemploOn and not hub.Cleanup.isCleaned do
-					task.wait(1)
-				end
-			end)
+	Callback = function(v)
+		cycleAlertOn = v
+		if v then cycleStart = os.time() end
+	end,
+})
+
+tabTimers:AddButton({
+	Title = "Reiniciar Ciclo Ahora",
+	Description = "Vuelve el contador de exploración a cero",
+	Callback = function()
+		cycleStart = os.time()
+		hub:Notify({ Title = "Ciclo Reiniciado", Message = "Nuevo conteo de " .. cycleMinutes .. " min.", Type = "Info", Duration = 2 })
+	end,
+})
+
+tabTimers:AddSectionTitle("Alarma Personalizada")
+local customMinutes = 15
+local customEndTime = nil
+local customLabelText = "Alarma personalizada"
+local lblCustomAlarm = tabTimers:AddLabel("Alarma: Inactiva")
+
+tabTimers:AddSlider({
+	Title = "Duración de Alarma",
+	Description = "Elige cuántos minutos esperar antes de recibir la notificación",
+	Min = 1, Max = 120, Default = 15, Step = 1, Suffix = " min",
+	Callback = function(v) customMinutes = v end,
+})
+
+local customAlarmCtrl
+customAlarmCtrl = tabTimers:AddInputToggle({
+	Title = "Nombre / Activar",
+	Placeholder = "Ej: Revisar tienda",
+	Default = false,
+	Callback = function(on, txt)
+		if on then
+			customLabelText = (txt ~= "" and txt) or "Alarma personalizada"
+			customEndTime = os.time() + (customMinutes * 60)
+			hub:Notify({ Title = "Alarma Activa", Message = customLabelText .. " en " .. customMinutes .. " min.", Type = "Success", Duration = 2.5 })
+		else
+			customEndTime = nil
+			lblCustomAlarm:SetText("Alarma: Inactiva")
 		end
 	end,
 })
 
--- --- CONTROLES ---
-tabControles:AddSectionTitle("Ajustes")
-local estado = tabControles:AddLabel("Esperando interacción — también puedes buscar arriba.")
+-- ----------------------------------------------------------------------------
+-- PESTAÑA 4: ATLAS SEA 1 (Distancias, Brújula, NPCs y Bosses)
+-- ----------------------------------------------------------------------------
+tabAtlas:AddSectionTitle("Tu Posición Actual")
+local lblMyCoords = tabAtlas:AddLabel("Isla: ---  |  Pos: (---, ---, ---)")
 
-tabControles:AddSegmented({
-	Title = "Perfil de Fluidez",
-	Options = { "Suave", "Equilibrado", "Máximo" },
-	Default = 2,
-	Callback = function(opcion) estado:SetText("Perfil elegido: " .. opcion) end,
-})
+tabAtlas:AddSectionTitle("Brújula y Distancia a Islas (Sea 1)")
+local selectedIsland = SEA1_ISLANDS[3] -- Jungle por defecto
+local lblIslandDist = tabAtlas:AddLabel("Jungle: calculando...")
 
-tabControles:AddSlider({
-	Title = "Intensidad",
-	Description = "Desliza con ratón o dedo",
-	Min = 0, Max = 100, Default = 50, Step = 5, Suffix = "%",
-	Callback = function(valor) estado:SetText("Intensidad: " .. tostring(valor) .. "%") end,
-})
+local islandOptions = {}
+for _, isl in ipairs(SEA1_ISLANDS) do
+	table.insert(islandOptions, { Label = isl.Name, Value = isl })
+end
 
-tabControles:AddInputToggle({
-	Title = "Valor Numérico",
-	Placeholder = "0 - 100",
-	NumbersOnly = true, MaxValue = 100,
-	Callback = function(activado, texto)
-		estado:SetText("Input: " .. (activado and "ON" or "OFF") .. " (" .. (texto ~= "" and texto or "vacío") .. ")")
+tabAtlas:AddDropdown({
+	Title = "Elegir Isla de Destino",
+	Options = islandOptions,
+	Callback = function(isl)
+		selectedIsland = isl
+		local pos = getPlayerPos(LocalPlayer)
+		lblIslandDist:SetText(isl.Name .. "  |  " .. getCompassText(pos, isl.Pos))
 	end,
 })
 
-tabControles:AddSectionTitle("Listas")
+tabAtlas:AddSectionTitle("Directorio de NPCs Clave (Maestros, Tiendas, Misiones)")
+local selectedNpc = SEA1_NPCS[1]
+local lblNpcDist = tabAtlas:AddLabel("NPC: selecciona uno para ver zona y brújula")
 
-tabControles:AddDropdown({
-	Title = "Modo de Vista",
-	Options = { "Minimalista", "Compacto", "Extendido" },
-	Callback = function(opcion) estado:SetText("Vista: " .. opcion) end,
+local npcOptions = {}
+for _, npc in ipairs(SEA1_NPCS) do
+	table.insert(npcOptions, { Label = "[" .. npc.Cat .. "] " .. npc.Name, Value = npc })
+end
+
+tabAtlas:AddDropdown({
+	Title = "Buscar NPC de Sea 1",
+	Options = npcOptions,
+	Callback = function(npc)
+		selectedNpc = npc
+		local pos = getPlayerPos(LocalPlayer)
+		lblNpcDist:SetText(npc.Zone .. "  |  " .. getCompassText(pos, npc.Pos))
+	end,
 })
 
-tabControles:AddDropdown({
-	Title = "Jugadores en Sala",
+tabAtlas:AddSectionTitle("Guía de Bosses (Sea 1)")
+local selectedBoss = SEA1_BOSSES[1]
+local lblBossDist = tabAtlas:AddLabel("Boss: selecciona uno para ver ubicación y distancia")
+
+local bossOptions = {}
+for _, b in ipairs(SEA1_BOSSES) do
+	table.insert(bossOptions, { Label = b.Name, Value = b })
+end
+
+tabAtlas:AddDropdown({
+	Title = "Consultar Boss",
+	Options = bossOptions,
+	Callback = function(b)
+		selectedBoss = b
+		local pos = getPlayerPos(LocalPlayer)
+		lblBossDist:SetText(b.Zone .. "  |  " .. getCompassText(pos, b.Pos))
+	end,
+})
+
+-- ----------------------------------------------------------------------------
+-- PESTAÑA 5: SALA E INSPECTOR DE JUGADORES
+-- ----------------------------------------------------------------------------
+tabSala:AddSectionTitle("Resumen del Servidor")
+local lblServerCount = tabSala:AddLabel("Jugadores: ---  |  Piratas: ---  |  Marines: ---")
+
+tabSala:AddSectionTitle("Inspector de Jugador")
+local inspectedPlayerName = nil
+local lblInspBasic = tabSala:AddLabel("Elige un jugador para ver sus datos públicos.")
+local lblInspStats = tabSala:AddLabel("Nivel: ---  |  Bounty: ---  |  Raza: ---")
+local lblInspLoc   = tabSala:AddLabel("Zona: ---  |  Distancia: ---")
+
+tabSala:AddDropdown({
+	Title = "Seleccionar Jugador",
 	GetOptions = function()
-		local lista = {}
-		for _, j in ipairs(Players:GetPlayers()) do
-			if j ~= LocalPlayer then table.insert(lista, { Label = j.DisplayName, Value = j.Name }) end
+		local list = {}
+		for _, p in ipairs(Players:GetPlayers()) do
+			table.insert(list, { Label = p.DisplayName .. " (@" .. p.Name .. ")", Value = p.Name })
 		end
-		return lista
+		return list
 	end,
-	Callback = function(username, displayName)
-		estado:SetText("Jugador: " .. displayName .. " (@" .. username .. ")")
+	Callback = function(name)
+		inspectedPlayerName = name
 	end,
 })
 
-tabControles:AddToggle({ Title = "Función en Desarrollo", Description = "Vista de opción bloqueada", Locked = true })
+tabSala:AddSectionTitle("Top 3 de la Sala")
+local lblTop1 = tabSala:AddLabel("#1  ---")
+local lblTop2 = tabSala:AddLabel("#2  ---")
+local lblTop3 = tabSala:AddLabel("#3  ---")
 
--- --- CRÉDITOS ---
-tabCreditos:AddSectionTitle("Información")
-tabCreditos:AddLabel("Gxe Hub — Minimalist Monochrome Edition v4.0")
-tabCreditos:AddLabel("Autor: Lianh")
-tabCreditos:AddLabel("Atajo PC: RightControl  |  Móvil: cápsula flotante")
-tabCreditos:AddSeparator()
-tabCreditos:AddLabel("Edita la SECCIÓN 6 para añadir tus pestañas y temporizadores.")
+local function refreshTopPlayers()
+	local list = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		local d = p:FindFirstChild("Data")
+		local ls = p:FindFirstChild("leaderstats")
+		table.insert(list, {
+			name = p.DisplayName,
+			lv = tonumber(readChildVal(d, "Level", 0)) or 0,
+			bounty = tonumber(readChildVal(ls, "Bounty/Honor", 0)) or 0,
+		})
+	end
+	table.sort(list, function(a, b)
+		if a.lv ~= b.lv then return a.lv > b.lv end
+		return a.bounty > b.bounty
+	end)
+	local targets = { lblTop1, lblTop2, lblTop3 }
+	for i = 1, 3 do
+		local row = list[i]
+		if row then
+			targets[i]:SetText(string.format("#%d  %s  |  Lv %d  |  Bounty %s", i, row.name, row.lv, formatNum(row.bounty)))
+		else
+			targets[i]:SetText("#" .. i .. "  ---")
+		end
+	end
+end
+
+tabSala:AddButton({
+	Title = "Actualizar Ranking de Sala",
+	Description = "Ordena a los jugadores actuales por Nivel y Bounty",
+	Badge = "TOP",
+	Callback = function()
+		refreshTopPlayers()
+		hub:Notify({ Title = "Ranking", Message = "Top 3 de la sala actualizado.", Type = "Info", Duration = 2 })
+	end,
+})
+
+-- ----------------------------------------------------------------------------
+-- PESTAÑA 6: SISTEMA (FPS, PING, ESCALA Y CRÉDITOS)
+-- ----------------------------------------------------------------------------
+tabSistema:AddSectionTitle("Rendimiento en Tiempo Real")
+local lblPerf = tabSistema:AddLabel("FPS: ---  |  Ping: --- ms")
+
+tabSistema:AddSectionTitle("Preferencias del HUD")
+tabSistema:AddToggle({
+	Title = "Notificaciones Flotantes",
+	Description = "Activa o silencia las alertas emergentes de Gxe Hub",
+	Default = true,
+	Callback = function(v) hub.NotificationsEnabled = v end,
+})
+
+tabSistema:AddSlider({
+	Title = "Escala del HUD",
+	Description = "Ajusta el tamaño perfecto para tu pantalla de celular o PC",
+	Min = 65, Max = 115, Default = math.floor(UI.ComputeResponsiveScale() * 100), Step = 5, Suffix = "%",
+	Callback = function(pct) hub:SetScale(pct / 100) end,
+})
+
+tabSistema:AddSegmented({
+	Title = "Fondo de la Ventana",
+	Options = { "Sólido", "95%", "90%" },
+	Default = 1,
+	Callback = function(_, idx)
+		local t = (idx == 1 and 0) or (idx == 2 and 0.05) or 0.10
+		hub:SetOpacity(t)
+	end,
+})
+
+tabSistema:AddSectionTitle("Acerca de")
+tabSistema:AddLabel("Gxe Hub v4.1 — Minimalist Monochrome Companion")
+tabSistema:AddLabel("Autor: Lianh  |  Atajo PC: RightControl")
+
+-- ============================================================================
+-- BUCLE CENTRAL EN VIVO (Actualiza métricas, brújula, FPS, Ping y Timers)
+-- ============================================================================
+-- Contador de FPS limpio conectado a RenderStepped y registrado en Cleanup
+local fpsValue, frameCount, lastFpsTick = 60, 0, os.clock()
+hub.Cleanup:Add(RunService.RenderStepped:Connect(function()
+	frameCount = frameCount + 1
+	local now = os.clock()
+	if (now - lastFpsTick) >= 0.5 then
+		fpsValue = math.floor(frameCount / (now - lastFpsTick) + 0.5)
+		frameCount = 0
+		lastFpsTick = now
+	end
+end))
+
+task.spawn(function()
+	refreshTopPlayers()
+	while not hub.Cleanup.isCleaned do
+		pcall(function()
+			-- 1. Datos de LocalPlayer
+			local data = hasRealPlayer and LocalPlayer:FindFirstChild("Data") or nil
+			local ls   = hasRealPlayer and LocalPlayer:FindFirstChild("leaderstats") or nil
+			local lv   = tonumber(readChildVal(data, "Level", 1)) or 1
+			local beli = tonumber(readChildVal(data, "Beli", 0)) or 0
+			local frag = readChildVal(data, "Fragments", 0)
+			local pts  = readChildVal(data, "Points", 0)
+			local bty  = readChildVal(ls, "Bounty/Honor", 0)
+			local race = readChildVal(data, "Race", "Human")
+			local df   = readChildVal(data, "DevilFruit", "Ninguna")
+			local sp1  = readChildVal(data, "SpawnPoint", "---")
+			local sp2  = readChildVal(data, "LastSpawnPoint", "---")
+			local loc  = readAttr(LocalPlayer, "CurrentLocation", "Desconocida")
+			local team = (hasRealPlayer and LocalPlayer.Team and LocalPlayer.Team.Name) or "Sin equipo"
+
+			summary:SetStat(1, tostring(lv))
+			summary:SetStat(2, formatNum(beli))
+			summary:SetStat(3, tostring(loc))
+
+			lblRecursos:SetText(string.format("Bounty: %s  |  Frags: %s  |  Puntos: %s", formatNum(bty), formatNum(frag), tostring(pts)))
+			lblPerfil:SetText(string.format("Raza: %s  |  Fruta: %s  |  Equipo: %s", tostring(race), tostring(df), tostring(team)))
+			lblSpawn:SetText(string.format("Spawn: %s  |  Último: %s", tostring(sp1), tostring(sp2)))
+
+			-- Guía por nivel
+			local guide = getProgressionForLevel(lv)
+			lblGuiaIsla:SetText(string.format("Isla (Lv %d-%d): %s", guide.Min, guide.Max, guide.Island))
+			lblGuiaMob:SetText("Enemigos: " .. guide.Enemy)
+
+			-- 2. Stats detallados
+			local stFolder = data and data:FindFirstChild("Stats") or nil
+			local function stTxt(statName)
+				local f = stFolder and stFolder:FindFirstChild(statName) or nil
+				return string.format("%s: Lv %s  (Exp %s)", statName, tostring(readChildVal(f, "Level", 1)), formatNum(readChildVal(f, "Exp", 0)))
+			end
+			lblMelee:SetText(stTxt("Melee"))
+			lblDefense:SetText(stTxt("Defense"))
+			lblSword:SetText(stTxt("Sword"))
+			lblGun:SetText(stTxt("Gun"))
+			lblFruit:SetText(stTxt("Demon Fruit"))
+			lblExtras:SetText(string.format(
+				"Puntos: %s  |  Refunds: %s  |  Rerolls: %s",
+				tostring(pts), tostring(readChildVal(data, "StatRefunds", 0)), tostring(readChildVal(data, "RaceRerolls", 0))
+			))
+
+			local fish = data and data:FindFirstChild("FishingData") or nil
+			lblSeaEvents:SetText("Sea Events completados: " .. tostring(readChildVal(data, "SeaEventsCleared", 0)))
+			local fc = fish and fish:FindFirstChild("FishCaught") or nil
+			local cc = fish and fish:FindFirstChild("ChestsCaught") or nil
+			lblFishing:SetText(string.format(
+				"Días pescados: %s  |  Peces: %s  |  Cofres: %s",
+				tostring(readChildVal(fish, "DaysFished", 0)),
+				tostring(readAttr(fc, "Total", 0)),
+				tostring(readAttr(cc, "Total", 0))
+			))
+
+			-- 3. Timers y alertas
+			local gachaCost = 25000 + math.max(0, lv - 1) * 150
+			local canRoll = (lv >= 50) and (beli >= gachaCost)
+			local statusRoll = (lv < 50) and ("Faltan " .. (50 - lv) .. " niveles") or (canRoll and "Te alcanza" or "Falta Beli")
+			lblGachaCost:SetText(string.format("Costo estimado: %s Beli  (%s)", formatNum(gachaCost), statusRoll))
+
+			local nowSec = os.time()
+			if gachaEndTime then
+				local rem = gachaEndTime - nowSec
+				if rem <= 0 then
+					gachaEndTime = nil
+					lblGachaTime:SetText("Estado Gacha: ¡LISTO PARA GIRAR!")
+					hub:Notify({ Title = "Gacha Listo", Message = "Ya pasaron las 2 horas. ¡Puedes girar en Zioles!", Type = "Success", Duration = 5 })
+				else
+					lblGachaTime:SetText("Faltan: " .. formatHMS(rem))
+					if rem <= 300 and not gachaWarned5m then
+						gachaWarned5m = true
+						hub:Notify({ Title = "Gacha en 5 min", Message = "Faltan menos de 5 minutos para tu próximo giro.", Type = "Warning", Duration = 4 })
+					end
+				end
+			end
+
+			-- Reloj global de Stock (cada 4 horas = 14400 s)
+			local cycle4h = math.floor(nowSec / 14400)
+			local stockRem = 14400 - (nowSec % 14400)
+			lblStockTime:SetText("Próximo cambio de Stock: " .. formatHMS(stockRem))
+			if stockAlertOn then
+				if stockRem <= 300 and lastStockWarnCycle ~= cycle4h then
+					lastStockWarnCycle = cycle4h
+					hub:Notify({ Title = "Stock en 5 min", Message = "El Blox Fruit Dealer cambiará stock pronto.", Type = "Warning", Duration = 4 })
+				elseif stockRem <= 2 and lastStockDoneCycle ~= cycle4h then
+					lastStockDoneCycle = cycle4h
+					hub:Notify({ Title = "Stock Actualizado", Message = "¡El Dealer acaba de rotar frutas!", Type = "Success", Duration = 5 })
+				end
+			end
+
+			-- Recordatorio de sesión (60 / 45 min)
+			local cycleDur = cycleMinutes * 60
+			local elapsed = nowSec - cycleStart
+			local cycleRem = cycleDur - (elapsed % cycleDur)
+			lblSessionCycle:SetText(string.format("Siguiente recordatorio (%dm): %s", cycleMinutes, formatHMS(cycleRem)))
+			if cycleAlertOn and elapsed > 0 and (elapsed % cycleDur) == 0 then
+				hub:Notify({ Title = "Recordatorio de Exploración", Message = "Se cumplió el intervalo de " .. cycleMinutes .. " min.", Type = "Info", Duration = 4.5 })
+			end
+
+			-- Alarma personalizada
+			if customEndTime then
+				local rem = customEndTime - nowSec
+				if rem <= 0 then
+					customEndTime = nil
+					lblCustomAlarm:SetText("Alarma: ¡Completada!")
+					customAlarmCtrl:SetState(false, false)
+					hub:Notify({ Title = "Alarma", Message = customLabelText, Type = "Success", Duration = 5 })
+				else
+					lblCustomAlarm:SetText(customLabelText .. "  |  Faltan " .. formatHMS(rem))
+				end
+			end
+
+			-- 4. Atlas y Brújula en vivo
+			local myPos = getPlayerPos(LocalPlayer)
+			if myPos then
+				lblMyCoords:SetText(string.format("Isla: %s  |  (%d, %d, %d)", tostring(loc), math.floor(myPos.X), math.floor(myPos.Y), math.floor(myPos.Z)))
+			else
+				lblMyCoords:SetText("Isla: " .. tostring(loc))
+			end
+			if selectedIsland then lblIslandDist:SetText(selectedIsland.Name .. "  |  " .. getCompassText(myPos, selectedIsland.Pos)) end
+			if selectedNpc then lblNpcDist:SetText(selectedNpc.Zone .. "  |  " .. getCompassText(myPos, selectedNpc.Pos)) end
+			if selectedBoss then lblBossDist:SetText(selectedBoss.Zone .. "  |  " .. getCompassText(myPos, selectedBoss.Pos)) end
+
+			-- 5. Sala e Inspector de Jugadores
+			local allPlayers = Players:GetPlayers()
+			local pirates, marines = 0, 0
+			for _, p in ipairs(allPlayers) do
+				local tn = p.Team and p.Team.Name or ""
+				if tn == "Pirates" then pirates = pirates + 1 elseif tn == "Marines" then marines = marines + 1 end
+			end
+			lblServerCount:SetText(string.format("Jugadores: %d  |  Piratas: %d  |  Marines: %d", #allPlayers, pirates, marines))
+
+			if inspectedPlayerName then
+				local target = Players:FindFirstChild(inspectedPlayerName)
+				if target then
+					local td = target:FindFirstChild("Data")
+					local tls = target:FindFirstChild("leaderstats")
+					local tTeam = target.Team and target.Team.Name or "Sin equipo"
+					local tLoc = readAttr(target, "CurrentLocation", "---")
+					local tPos = getPlayerPos(target)
+					local distTxt = (myPos and tPos) and (tostring(math.floor((tPos - myPos).Magnitude)) .. " studs") or "---"
+					lblInspBasic:SetText(string.format("%s (@%s)  |  %s", target.DisplayName, target.Name, tTeam))
+					lblInspStats:SetText(string.format("Lv %s  |  Bounty %s  |  Raza: %s", tostring(readChildVal(td, "Level", "?")), formatNum(readChildVal(tls, "Bounty/Honor", 0)), tostring(readChildVal(td, "Race", "?"))))
+					lblInspLoc:SetText(string.format("Zona: %s  |  Fruta: %s  |  Dist: %s", tostring(tLoc), tostring(readChildVal(td, "DevilFruit", "Ninguna")), distTxt))
+				else
+					lblInspBasic:SetText("El jugador salió del servidor.")
+				end
+			end
+
+			-- 6. Rendimiento (FPS + Ping)
+			local pingMs = 0
+			pcall(function()
+				pingMs = math.floor(StatsService.Network.ServerStatsItem["Data Ping"]:GetValue() + 0.5)
+			end)
+			lblPerf:SetText(string.format("FPS: %d  |  Ping: %d ms", fpsValue, pingMs))
+		end)
+		task.wait(1)
+	end
+end)
 
 hub:SelectTab(tabInicio)
-hub:Notify({ Title = "Gxe Hub", Message = "Interfaz minimalista cargada.", Type = "Info", Duration = 3 })
+hub:Notify({ Title = "Gxe Hub v4.1", Message = "6 módulos activos: Inicio, Stats, Timers, Atlas, Sala y Sistema.", Type = "Info", Duration = 3.5 })
