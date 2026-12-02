@@ -968,9 +968,8 @@ function Window:Minimize()
 	if self._animating or self._minimized then return end
 	self._animating, self._minimized = true, true
 	local tw = UI.Tween(self._winScale, TW.Close, { Scale = self._baseScale * 0.85 })
-	UI.Tween(self.MainFrame, TW.Close, { BackgroundTransparency = 1 })
 	tw.Completed:Wait()
-	self._wrapper.Visible, self._dock.Visible = false, true
+	self.MainFrame.Visible, self._dock.Visible = false, true
 	self._dockScale.Scale = 0.01
 	UI.Tween(self._dockScale, TW.Spring, { Scale = 1 }).Completed:Wait()
 	self._animating = false
@@ -980,10 +979,9 @@ function Window:Restore()
 	if self._animating or not self._minimized then return end
 	self._animating, self._minimized = true, false
 	UI.Tween(self._dockScale, TW.Close, { Scale = 0.01 }).Completed:Wait()
-	self._dock.Visible, self._wrapper.Visible = false, true
+	self._dock.Visible, self.MainFrame.Visible = false, true
 	self._baseScale = UI.ComputeResponsiveScale()
 	self._winScale.Scale = self._baseScale * 0.88
-	UI.Tween(self.MainFrame, TW.Smooth, { BackgroundTransparency = 0.02 })
 	UI.Tween(self._winScale, TW.Spring, { Scale = self._baseScale }).Completed:Wait()
 	self._animating = false
 end
@@ -992,7 +990,6 @@ function Window:Destroy()
 	if self._animating then return end
 	self._animating = true
 	local tw = UI.Tween(self._winScale, TW.Close, { Scale = self._baseScale * 0.85 })
-	UI.Tween(self.MainFrame, TW.Close, { BackgroundTransparency = 1 })
 	tw.Completed:Wait()
 	self.Cleanup:DestroyAll()
 	self.ScreenGui:Destroy()
@@ -1020,7 +1017,6 @@ function Window:SelectTab(tab)
 	end
 
 	self._activeTab = tab
-	self._breadcrumb.Text = "/  " .. tab.Name
 	self._searchBox.Text = ""
 
 	UI.Tween(tab._btn, TW.Smooth, { BackgroundColor3 = C.PureWhite, BackgroundTransparency = 0 })
@@ -1120,7 +1116,6 @@ local GxeUI = {}
 function GxeUI.CreateWindow(opts)
 	opts = opts or {}
 	local title     = opts.Title or Config.Title
-	local version   = opts.Version or Config.Version
 	local guiName   = opts.GuiName or Config.GuiName
 	local toggleKey = (opts.ToggleKey ~= nil) and opts.ToggleKey or Config.ToggleKey
 	local closeMsg  = opts.CloseMessage or ("¿Seguro que quieres cerrar " .. title .. "?")
@@ -1136,24 +1131,20 @@ function GxeUI.CreateWindow(opts)
 	end
 	pcall(function() screenGui.Destroying:Connect(function() cleanup:DestroyAll() end) end)
 
-	-- Chasis principal limpio (sin bordes blancos, sin capas detrás y sin barrita superior)
+	-- Marco principal único, 100% sólido (sin capas detrás, sin transparencia y sin bordes)
 	local baseScale = UI.ComputeResponsiveScale()
-	local wrapper = UI.New("Frame", {
-		Name = "WindowWrapper", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0),
-		Size = UDim2.new(0, Config.WindowWidth, 0, Config.WindowHeight), BackgroundTransparency = 1, Active = true,
-	}, screenGui)
-	local winScale = UI.New("UIScale", { Scale = baseScale * 0.90 }, wrapper)
-
 	local main = UI.New("Frame", {
-		Name = "MainFrame", Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = C.Void,
-		BackgroundTransparency = 0.03, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 1,
-	}, wrapper)
+		Name = "MainFrame", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0),
+		Size = UDim2.new(0, Config.WindowWidth, 0, Config.WindowHeight), BackgroundColor3 = C.Void,
+		BackgroundTransparency = 0, BorderSizePixel = 0, Active = true, ClipsDescendants = true, ZIndex = 1,
+	}, screenGui)
 	UI.Corner(main, 14)
+	local winScale = UI.New("UIScale", { Scale = baseScale * 0.90 }, main)
 
-	-- Cápsula minimizada estilo Dynamic Island (limpia, sin borde blanco, arrastrable en PC/Móvil)
+	-- Cápsula minimizada estilo Dynamic Island (sólida, limpia y arrastrable)
 	local dock = UI.New("TextButton", {
 		AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.new(0, 134, 0, 38), Position = UDim2.new(0.5, 0, 0.06, 0),
-		BackgroundColor3 = C.Void, BackgroundTransparency = 0.04, BorderSizePixel = 0, Text = "",
+		BackgroundColor3 = C.Void, BackgroundTransparency = 0, BorderSizePixel = 0, Text = "",
 		Visible = false, Active = true, AutoButtonColor = false, ZIndex = 8,
 	}, screenGui)
 	UI.Corner(dock, "pill")
@@ -1171,25 +1162,14 @@ function GxeUI.CreateWindow(opts)
 	dock.MouseEnter:Connect(function() UI.Tween(dockScale, TW.Spring, { Scale = 1.05 }); UI.Tween(dock, TW.Hover, { BackgroundColor3 = C.Surface }) end)
 	dock.MouseLeave:Connect(function() UI.Tween(dockScale, TW.Smooth, { Scale = 1 }); UI.Tween(dock, TW.Hover, { BackgroundColor3 = C.Void }) end)
 
-	-- Barra superior arquitectónica (Emblema G + Marca + Breadcrumb + Buscador + Controles)
-	local header = UI.New("Frame", { Size = UDim2.new(1, 0, 0, Config.HeaderHeight), BackgroundColor3 = C.Void, BackgroundTransparency = 0.35, BorderSizePixel = 0, Active = true, ZIndex = 4 }, main)
-	UI.MakeDraggable(wrapper, header, cleanup)
+	-- Barra superior limpia (sin fondo propio para no sobresalir en esquinas, solo título + buscador + controles)
+	local header = UI.New("Frame", { Size = UDim2.new(1, 0, 0, Config.HeaderHeight), BackgroundTransparency = 1, BorderSizePixel = 0, Active = true, ZIndex = 4 }, main)
+	UI.MakeDraggable(main, header, cleanup)
 
-	-- Emblema "G" monocromático invertido
-	local emblem = UI.New("Frame", { Size = UDim2.new(0, 26, 0, 26), Position = UDim2.new(0, 14, 0.5, 0), AnchorPoint = Vector2.new(0, 0.5), BackgroundColor3 = C.PureWhite, BorderSizePixel = 0, ZIndex = 5 }, header)
-	UI.Corner(emblem, 7)
-	UI.Gradient(emblem, C.PureWhite, C.Platinum, 135)
-	UI.New("TextLabel", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "G", TextColor3 = C.PureBlack, Font = Enum.Font.GothamBold, TextSize = 14, ZIndex = 5 }, emblem)
-
-	UI.New("TextLabel", { Size = UDim2.new(0, 82, 0, 18), Position = UDim2.new(0, 48, 0.5, -9), BackgroundTransparency = 1, Text = title, TextColor3 = C.InkPrimary, Font = Enum.Font.GothamBold, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5 }, header)
-	local vChip = UI.New("Frame", { Size = UDim2.new(0, 30, 0, 16), Position = UDim2.new(0, 114, 0.5, -8), BackgroundColor3 = C.SurfaceRaised, BorderSizePixel = 0, ZIndex = 5 }, header)
-	UI.Corner(vChip, 5)
-	UI.Stroke(vChip, C.HairlineMid, 1, 0.35)
-	UI.New("TextLabel", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = version, TextColor3 = C.InkSecondary, Font = Enum.Font.GothamBold, TextSize = 9, ZIndex = 5 }, vChip)
-
-	local breadcrumb = UI.New("TextLabel", {
-		Size = UDim2.new(0, 135, 1, 0), Position = UDim2.new(0, 178, 0, 0), BackgroundTransparency = 1,
-		Text = "/  Inicio", TextColor3 = C.InkMuted, Font = Enum.Font.GothamMedium, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5,
+	UI.New("TextLabel", {
+		Size = UDim2.new(0, 160, 1, 0), Position = UDim2.new(0, 18, 0, 0), BackgroundTransparency = 1,
+		Text = title, TextColor3 = C.InkPrimary, Font = Enum.Font.GothamBold, TextSize = 14,
+		TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5,
 	}, header)
 
 	-- Buscador real en tiempo real (filtra las opciones de la pestaña activa)
@@ -1228,12 +1208,12 @@ function GxeUI.CreateWindow(opts)
 	end
 	local btnMin, btnCls = mkTopBtn("-", 1), mkTopBtn("X", 2)
 
-	-- Líneas arquitectónicas de 1px dividiendo Header, Rail y Canvas
-	UI.New("Frame", { Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 0, Config.HeaderHeight), BackgroundColor3 = C.Hairline, BorderSizePixel = 0, ZIndex = 4 }, main)
-	UI.New("Frame", { Size = UDim2.new(0, 1, 1, -Config.HeaderHeight), Position = UDim2.new(0, Config.RailWidth, 0, Config.HeaderHeight), BackgroundColor3 = C.Hairline, BorderSizePixel = 0, ZIndex = 4 }, main)
+	-- Separadores internos finos con margen para no tocar las esquinas redondeadas
+	UI.New("Frame", { Size = UDim2.new(1, -24, 0, 1), Position = UDim2.new(0, 12, 0, Config.HeaderHeight), BackgroundColor3 = C.Hairline, BorderSizePixel = 0, ZIndex = 4 }, main)
+	UI.New("Frame", { Size = UDim2.new(0, 1, 1, -(Config.HeaderHeight + 16)), Position = UDim2.new(0, Config.RailWidth, 0, Config.HeaderHeight + 8), BackgroundColor3 = C.Hairline, BorderSizePixel = 0, ZIndex = 4 }, main)
 
-	-- Panel lateral izquierdo (Rail) + Perfil Ejecutivo
-	local rail = UI.New("Frame", { Size = UDim2.new(0, Config.RailWidth, 1, -(Config.HeaderHeight + 1)), Position = UDim2.new(0, 0, 0, Config.HeaderHeight + 1), BackgroundColor3 = C.Rail, BorderSizePixel = 0, ZIndex = 2 }, main)
+	-- Panel lateral izquierdo transparente (sin fondo extra que sobresalga por la esquina inferior izquierda)
+	local rail = UI.New("Frame", { Size = UDim2.new(0, Config.RailWidth, 1, -(Config.HeaderHeight + 1)), Position = UDim2.new(0, 0, 0, Config.HeaderHeight + 1), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 2 }, main)
 	local sbScroll = UI.New("ScrollingFrame", { Size = UDim2.new(1, 0, 1, -72), Position = UDim2.new(0, 0, 0, 6), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 0, CanvasSize = UDim2.new(0, 0, 0, 0), ZIndex = 2 }, rail)
 	local tabList = UI.New("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, ZIndex = 2 }, sbScroll)
 	UI.New("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10), PaddingTop = UDim.new(0, 2) }, tabList)
@@ -1278,8 +1258,9 @@ function GxeUI.CreateWindow(opts)
 	-- Canvas derecho de contenido
 	local content = UI.New("Frame", { Size = UDim2.new(1, -(Config.RailWidth + 1), 1, -(Config.HeaderHeight + 1)), Position = UDim2.new(0, Config.RailWidth + 1, 0, Config.HeaderHeight + 1), BackgroundTransparency = 1, ZIndex = 2 }, main)
 
-	-- Modal de confirmación minimalista con velo oscuro
+	-- Modal de confirmación minimalista con velo oscuro redondeado
 	local backdrop = UI.New("TextButton", { Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = C.PureBlack, BackgroundTransparency = 1, Text = "", AutoButtonColor = false, Visible = false, ZIndex = 9 }, main)
+	UI.Corner(backdrop, 14)
 	local modal = UI.New("Frame", { Size = UDim2.new(0, 296, 0, 148), Position = UDim2.new(0.5, 0, 0.5, 0), AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = C.Surface, BorderSizePixel = 0, Visible = false, ClipsDescendants = true, ZIndex = 10 }, main)
 	UI.Corner(modal, 14)
 	local modalScale = UI.New("UIScale", { Scale = 0.88 }, modal)
@@ -1302,8 +1283,8 @@ function GxeUI.CreateWindow(opts)
 
 	local self = setmetatable({
 		ScreenGui = screenGui, MainFrame = main, Cleanup = cleanup,
-		_title = title, _wrapper = wrapper, _winScale = winScale, _baseScale = baseScale,
-		_dock = dock, _dockScale = dockScale, _breadcrumb = breadcrumb, _searchBox = searchBox,
+		_title = title, _winScale = winScale, _baseScale = baseScale,
+		_dock = dock, _dockScale = dockScale, _searchBox = searchBox,
 		_backdrop = backdrop, _modal = modal, _modalScale = modalScale, _modalMsg = modalMsg,
 		_tabList = tabList, _content = content, _toastBox = toastBox,
 		_sbOrder = 0, _toastOrder = 0, _animating = false, _minimized = false, _modalOpen = false,
@@ -1343,8 +1324,7 @@ end
 -- 6. ZONA DE TRABAJO (Construye aquí tu proyecto con Gxe Hub Noir v3.0)
 -- ============================================================================
 local hub = GxeUI.CreateWindow({
-	Title        = "GXE HUB",
-	Version      = "3.0",
+	Title        = "Gxe Hub",
 	LogoAssetId  = Config.LogoAssetId,
 	ToggleKey    = Enum.KeyCode.RightControl,
 	CloseMessage = "¿Seguro que quieres cerrar Gxe Hub?",
