@@ -323,25 +323,18 @@ function Tab:AddBentoBanner(opts)
 	}
 
 	local card = UI.New("Frame", {
-		Size = UDim2.new(1, 0, 0, 128), BackgroundColor3 = C.PureWhite,
+		Size = UDim2.new(1, 0, 0, 128), BackgroundColor3 = C.Surface,
 		BackgroundTransparency = 0, BorderSizePixel = 0, ClipsDescendants = true,
 		LayoutOrder = self:_nextOrder(), ZIndex = 2,
 	}, self._page)
 	UI.Corner(card, 12)
-	UI.Gradient(card, Color3.fromRGB(20, 20, 26), Color3.fromRGB(12, 12, 16), 135)
-	UI.Gradient(UI.Stroke(card, C.PureWhite, 1, 0.72), C.PureWhite, C.Hairline, 30)
 
-	-- Brillo especular fino arriba de la tarjeta
-	local shine = UI.New("Frame", { Size = UDim2.new(0.8, 0, 0, 1), Position = UDim2.new(0.1, 0, 0, 0), BackgroundColor3 = C.PureWhite, BorderSizePixel = 0, ZIndex = 3 }, card)
-	UI.Gradient(shine, nil, nil, 0, NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0.55), NumberSequenceKeypoint.new(1, 1) }))
-
-	-- Fila superior: Avatar con aro platino + Nombre + Etiqueta monocromática
+	-- Fila superior: Avatar circular + Nombre + Etiqueta monocromática
 	local av = UI.New("ImageLabel", {
 		Size = UDim2.new(0, 44, 0, 44), Position = UDim2.new(0, 14, 0, 14), BackgroundColor3 = C.Recessed,
 		Image = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(LocalPlayer.UserId) .. "&w=150&h=150", ZIndex = 3,
 	}, card)
 	UI.Corner(av, "pill")
-	UI.Gradient(UI.Stroke(av, C.PureWhite, 1.5, 0.25), C.PureWhite, C.HairlineMid, 45)
 
 	UI.New("TextLabel", {
 		Size = UDim2.new(1, -155, 0, 20), Position = UDim2.new(0, 68, 0, 16), BackgroundTransparency = 1,
@@ -923,7 +916,6 @@ function Window:Notify(opts)
 		BorderSizePixel = 0, Text = "", AutoButtonColor = false, ClipsDescendants = true, LayoutOrder = self._toastOrder, ZIndex = 20,
 	}, self._toastBox)
 	UI.Corner(card, 12)
-	UI.Gradient(UI.Stroke(card, C.PureWhite, 1, 0.65), C.PureWhite, C.Hairline, 45)
 	local sc = UI.New("UIScale", { Scale = 0.86 }, card)
 
 	local iconBox = UI.New("Frame", {
@@ -1144,7 +1136,7 @@ function GxeUI.CreateWindow(opts)
 	end
 	pcall(function() screenGui.Destroying:Connect(function() cleanup:DestroyAll() end) end)
 
-	-- Chasis principal con sombra difusa multicapa y escala responsiva automática
+	-- Chasis principal limpio (sin bordes blancos, sin capas detrás y sin barrita superior)
 	local baseScale = UI.ComputeResponsiveScale()
 	local wrapper = UI.New("Frame", {
 		Name = "WindowWrapper", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0),
@@ -1152,33 +1144,19 @@ function GxeUI.CreateWindow(opts)
 	}, screenGui)
 	local winScale = UI.New("UIScale", { Scale = baseScale * 0.90 }, wrapper)
 
-	local sh1 = UI.New("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 10), Size = UDim2.new(1, 34, 1, 34), BackgroundColor3 = C.PureBlack, BackgroundTransparency = 0.76, BorderSizePixel = 0, ZIndex = 0 }, wrapper)
-	UI.Corner(sh1, 24)
-	local sh2 = UI.New("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 4), Size = UDim2.new(1, 14, 1, 14), BackgroundColor3 = C.PureBlack, BackgroundTransparency = 0.55, BorderSizePixel = 0, ZIndex = 0 }, wrapper)
-	UI.Corner(sh2, 18)
-
 	local main = UI.New("Frame", {
-		Name = "MainFrame", Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = C.PureWhite,
-		BackgroundTransparency = 0.02, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 1,
+		Name = "MainFrame", Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = C.Void,
+		BackgroundTransparency = 0.03, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 1,
 	}, wrapper)
 	UI.Corner(main, 14)
-	UI.Gradient(main, C.Canvas, C.Void, 90)
-	-- Borde metálico platino sutil alrededor de todo el chasis
-	UI.Gradient(UI.Stroke(main, C.PureWhite, 1.1, 0.58), C.PureWhite, C.Hairline, 35)
 
-	-- Corona especular de 1px arriba (efecto cristal mecanizado)
-	local crown = UI.New("Frame", { Size = UDim2.new(0.82, 0, 0, 1), Position = UDim2.new(0.09, 0, 0, 0), BackgroundColor3 = C.PureWhite, BorderSizePixel = 0, ZIndex = 6 }, main)
-	UI.Gradient(crown, nil, nil, 0, NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0.35), NumberSequenceKeypoint.new(1, 1) }))
-
-	-- Cápsula minimizada estilo Dynamic Island (arrastrable en PC y móvil)
+	-- Cápsula minimizada estilo Dynamic Island (limpia, sin borde blanco, arrastrable en PC/Móvil)
 	local dock = UI.New("TextButton", {
 		AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.new(0, 134, 0, 38), Position = UDim2.new(0.5, 0, 0.06, 0),
 		BackgroundColor3 = C.Void, BackgroundTransparency = 0.04, BorderSizePixel = 0, Text = "",
 		Visible = false, Active = true, AutoButtonColor = false, ZIndex = 8,
 	}, screenGui)
 	UI.Corner(dock, "pill")
-	local dockSt = UI.Stroke(dock, C.PureWhite, 1.1, 0.52)
-	UI.Gradient(dockSt, C.PureWhite, C.HairlineMid, 25)
 	local dockScale = UI.New("UIScale", { Scale = 0.01 }, dock)
 
 	local dockImg = UI.New("ImageLabel", {
@@ -1190,8 +1168,8 @@ function GxeUI.CreateWindow(opts)
 	local dockDot = UI.New("Frame", { Size = UDim2.new(0, 6, 0, 6), Position = UDim2.new(1, -14, 0.5, 0), AnchorPoint = Vector2.new(1, 0.5), BackgroundColor3 = C.PureWhite, BorderSizePixel = 0, ZIndex = 9 }, dock)
 	UI.Corner(dockDot, "pill")
 
-	dock.MouseEnter:Connect(function() UI.Tween(dockScale, TW.Spring, { Scale = 1.05 }); UI.Tween(dockSt, TW.Hover, { Transparency = 0.2 }) end)
-	dock.MouseLeave:Connect(function() UI.Tween(dockScale, TW.Smooth, { Scale = 1 }); UI.Tween(dockSt, TW.Hover, { Transparency = 0.52 }) end)
+	dock.MouseEnter:Connect(function() UI.Tween(dockScale, TW.Spring, { Scale = 1.05 }); UI.Tween(dock, TW.Hover, { BackgroundColor3 = C.Surface }) end)
+	dock.MouseLeave:Connect(function() UI.Tween(dockScale, TW.Smooth, { Scale = 1 }); UI.Tween(dock, TW.Hover, { BackgroundColor3 = C.Void }) end)
 
 	-- Barra superior arquitectónica (Emblema G + Marca + Breadcrumb + Buscador + Controles)
 	local header = UI.New("Frame", { Size = UDim2.new(1, 0, 0, Config.HeaderHeight), BackgroundColor3 = C.Void, BackgroundTransparency = 0.35, BorderSizePixel = 0, Active = true, ZIndex = 4 }, main)
@@ -1302,9 +1280,8 @@ function GxeUI.CreateWindow(opts)
 
 	-- Modal de confirmación minimalista con velo oscuro
 	local backdrop = UI.New("TextButton", { Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = C.PureBlack, BackgroundTransparency = 1, Text = "", AutoButtonColor = false, Visible = false, ZIndex = 9 }, main)
-	local modal = UI.New("Frame", { Size = UDim2.new(0, 296, 0, 148), Position = UDim2.new(0.5, 0, 0.5, 0), AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = C.Void, BorderSizePixel = 0, Visible = false, ClipsDescendants = true, ZIndex = 10 }, main)
+	local modal = UI.New("Frame", { Size = UDim2.new(0, 296, 0, 148), Position = UDim2.new(0.5, 0, 0.5, 0), AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = C.Surface, BorderSizePixel = 0, Visible = false, ClipsDescendants = true, ZIndex = 10 }, main)
 	UI.Corner(modal, 14)
-	UI.Gradient(UI.Stroke(modal, C.PureWhite, 1.1, 0.55), C.PureWhite, C.Hairline, 45)
 	local modalScale = UI.New("UIScale", { Scale = 0.88 }, modal)
 
 	UI.New("TextLabel", { Size = UDim2.new(1, -36, 0, 24), Position = UDim2.new(0, 18, 0, 16), BackgroundTransparency = 1, Text = "CONFIRMAR ACCIÓN", TextColor3 = C.InkPrimary, Font = Enum.Font.GothamBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 11 }, modal)
